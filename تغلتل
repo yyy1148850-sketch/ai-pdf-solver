@@ -1,0 +1,1258 @@
+python main.py image document.jpg
+python main.py pdf document.pdf
+python main.py pdf document.pdf --pages 1,2,3
+---
+
+## 📄 **ملف 2: requirements.txt**
+
+---
+
+## 📄 **ملف 3: .env.example**
+
+---
+
+## 📄 **ملف 4: .gitignore**
+
+---
+
+## 📄 **ملف 5: config.py**
+
+```python
+"""
+Configuration Module - إعدادات التطبيق
+"""
+
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# OpenAI Configuration
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+MODEL = os.getenv("MODEL", "gpt-4-vision-preview")
+MAX_TOKENS = int(os.getenv("MAX_TOKENS", "2000"))
+
+# Application Settings
+OUTPUT_DIR = "solved_files"
+TEMP_DIR = "temp"
+LOG_DIR = "logs"
+
+# Image Settings
+IMAGE_DPI = 200
+IMAGE_QUALITY = 95
+MAX_IMAGE_SIZE = 1024 * 1024 * 20  # 20MB
+
+# PDF Settings
+MAX_PDF_PAGES = 100
+PDF_DPI = 200
+
+# Supported Formats
+SUPPORTED_IMAGE_FORMATS = [".jpg", ".jpeg", ".png", ".gif", ".webp"]
+SUPPORTED_PDF_FORMATS = [".pdf"]
+
+# Language Settings
+SUPPORTED_LANGUAGES = ["ar", "en", "fr", "es"]
+DEFAULT_LANGUAGE = "ar"
+
+# Create necessary directories
+for directory in [OUTPUT_DIR, TEMP_DIR, LOG_DIR]:
+    if not os.path.exists(directory):
+        os.makedirs(directory)"""
+AI Solver Module - استخدام GPT-4 Vision لحل الأسئلة
+"""
+
+import os
+import base64
+import json
+from typing import Dict, List, Optional
+from dotenv import load_dotenv
+from openai import OpenAI
+
+load_dotenv()
+
+
+class AISolver:
+    """
+    محرك الذكاء الاصطناعي لحل الأسئلة من الصور و PDF
+    """
+
+    def __init__(self):
+        self.client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+        self.model = os.getenv("MODEL", "gpt-4-vision-preview")
+        self.max_tokens = int(os.getenv("MAX_TOKENS", "2000"))
+
+    def encode_image_to_base64(self, image_path: str) -> str:
+        """تحويل الصورة إلى base64"""
+        with open(image_path, "rb") as image_file:
+            return base64.b64encode(image_file.read()).decode("utf-8")
+
+    def solve_image(self, image_path: str, language: str = "ar") -> Dict:
+        """
+        حل الأسئلة من صورة
+
+        Args:
+            image_path: مسار الصورة
+            language: لغة الإجابة (ar للعربية، en للإنجليزية)
+
+        Returns:
+            dict بالإجابات والحلول
+        """
+        try:
+            base64_image = self.encode_image_to_base64(image_path)
+            ext = os.path.splitext(image_path)[1].lower()
+
+            # تحديد صيغة الصورة
+            if ext in [".jpg", ".jpeg"]:
+                media_type = "image/jpeg"
+            elif ext == ".png":
+                media_type = "image/png"
+            elif ext == ".gif":
+                media_type = "image/gif"
+            elif ext == ".webp":
+                media_type = "image/webp"
+            else:
+                media_type = "image/jpeg"
+
+            prompt = self._get_solver_prompt(language)
+
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=self.max_tokens,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": media_type,
+                                    "data": base64_image,
+                                },
+                            },
+                            {
+                                "type": "text",
+                                "text": prompt
+                            }
+                        ],
+                    }
+                ],
+            )
+
+            content = response.content[0].text
+            return self._parse_response(content)
+
+        except Exception as e:
+            print(f"خطأ في معالجة الصورة: {str(e)}")
+            return {
+                "status": "error",
+                "message": str(e),
+                "questions": []
+            }
+
+    def solve_pdf_page(self, image_path: str, language: str = "ar") -> Dict:
+        """
+        حل الأسئلة من صفحة PDF (كصورة)
+
+        Args:
+            image_path: مسار الصورة المحولة من PDF
+            language: لغة الإجابة
+
+        Returns:
+            dict بالإجابات
+        """
+        return self.solve_image(image_path, language)
+
+    def _get_solver_prompt(self, language: str = "ar") -> str:
+        """الحصول على prompt مناسب"""
+        if language == "ar":
+            return """أنت معلم متخصص في حل الأسئلة والمسائل التعليمية.
+
+حلل الصورة وقم بما يلي:
+1. حدد جميع الأسئلة والمسائل الموجودة
+2. حل كل سؤال/مسألة بخطوات واضحة
+3. اذكر الإجابة الصحيحة بوضوح
+
+أرجع الإجابة بصيغة JSON بالهيكل التالي:
+{
+    "questions": [
+        {
+            "number": 1,
+            "text": "نص السؤال",
+            "type": "multiple_choice|short_answer|calculation|essay",
+            "answer": "الإجابة الصحيحة",
+            "explanation": "شرح تفصيلي",
+            "steps": ["الخطوة 1", "الخطوة 2"]
+        }
+    ],
+    "summary": "ملخص عام"
+}"""
+        else:
+            return """You are a specialized teacher for solving educational questions and problems.
+
+Analyze the image and do the following:
+1. Identify all questions and problems in the image
+2. Solve each question/problem with clear steps
+3. State the correct answer clearly
+
+Return the answer in JSON format with the following structure:
+{
+    "questions": [
+        {
+            "number": 1,
+            "text": "Question text",
+            "type": "multiple_choice|short_answer|calculation|essay",
+            "answer": "Correct answer",
+            "explanation": "Detailed explanation",
+            "steps": ["Step 1", "Step 2"]
+        }
+    ],
+    "summary": "General summary"
+}"""
+
+    def _parse_response(self, content: str) -> Dict:
+        """
+        تحليل استجابة GPT-4
+        """
+        try:
+            # محاولة استخراج JSON من الاستجابة
+            start_idx = content.find("{")
+            end_idx = content.rfind("}") + 1
+
+            if start_idx != -1 and end_idx > start_idx:
+                json_str = content[start_idx:end_idx]
+                data = json.loads(json_str)
+                data["status"] = "success"
+                return data
+            else:
+                return {
+                    "status": "success",
+                    "questions": [],
+                    "raw_response": content
+                }
+        except json.JSONDecodeError:
+            return {
+                "status": "success",
+                "questions": [],
+                "raw_response": content
+            }
+
+    def solve_multiple_pages(self, image_paths: List[str], language: str = "ar") -> List[Dict]:
+        """
+        حل أسئلة من عدة صور/صفحات
+
+        Args:
+            image_paths: قائمة مسارات الصور
+            language: لغة الإجابة
+
+        Returns:
+            قائمة النتائج
+        """
+        results = []
+        for idx, image_path in enumerate(image_paths, 1):
+            print(f"معالجة الصفحة {idx}...")
+            result = self.solve_image(image_path, language)
+            result["page"] = idx
+            results.append(result)
+        return results
+
+
+if __name__ == "__main__":
+    # اختبار النموذج
+    solver = AISolver()
+    print("AI Solver initialized successfully!")"""
+PDF Processing Module - معالجة ملفات PDF
+"""
+
+import os
+from typing import List, Optional
+from pdf2image import convert_from_path
+from PIL import Image
+import PyPDF2
+
+
+class PDFProcessor:
+    """
+    معالج ملفات PDF - تحويل وتقسيم الصفحات
+    """
+
+    def __init__(self, pdf_path: str):
+        """
+        تهيئة معالج PDF
+
+        Args:
+            pdf_path: مسار ملف PDF
+        """
+        self.pdf_path = pdf_path
+        self.pages = []
+        self.output_dir = "temp_pdf_pages"
+
+        # إنشاء مجلد للصفحات المؤقتة
+        if not os.path.exists(self.output_dir):
+            os.makedirs(self.output_dir)
+
+    def convert_pdf_to_images(self, dpi: int = 200) -> List[str]:
+        """
+        تحويل صفحات PDF إلى صور
+
+        Args:
+            dpi: جودة الصور (dots per inch)
+
+        Returns:
+            قائمة مسارات الصور
+        """
+        try:
+            print(f"تحويل PDF إلى صور بجودة {dpi}...")
+            images = convert_from_path(self.pdf_path, dpi=dpi)
+
+            image_paths = []
+            for idx, image in enumerate(images, 1):
+                image_path = os.path.join(
+                    self.output_dir,
+                    f"page_{idx}.png"
+                )
+                image.save(image_path, "PNG")
+                image_paths.append(image_path)
+                print(f"✓ تم حفظ الصفحة {idx}")
+
+            self.pages = image_paths
+            return image_paths
+
+        except Exception as e:
+            print(f"خطأ في تحويل PDF: {str(e)}")
+            return []
+
+    def get_pdf_info(self) -> dict:
+        """
+        الحصول على معلومات ملف PDF
+
+        Returns:
+            dict بمعلومات PDF
+        """
+        try:
+            with open(self.pdf_path, "rb") as file:
+                pdf_reader = PyPDF2.PdfReader(file)
+                num_pages = len(pdf_reader.pages)
+
+                info = {
+                    "total_pages": num_pages,
+                    "file_path": self.pdf_path,
+                    "file_size": os.path.getsize(self.pdf_path) / 1024,  # KB
+                }
+
+                # محاولة الحصول على البيانات الوصفية
+                if pdf_reader.metadata:
+                    info["title"] = pdf_reader.metadata.get("/Title", "")
+                    info["author"] = pdf_reader.metadata.get("/Author", "")
+
+                return info
+
+        except Exception as e:
+            print(f"خطأ في قراءة معلومات PDF: {str(e)}")
+            return {"error": str(e)}
+
+    def get_page_count(self) -> int:
+        """
+        الحصول على عدد صفحات PDF
+
+        Returns:
+            عدد الصفحات
+        """
+        try:
+            with open(self.pdf_path, "rb") as file:
+                pdf_reader = PyPDF2.PdfReader(file)
+                return len(pdf_reader.pages)
+        except Exception as e:
+            print(f"خطأ: {str(e)}")
+            return 0
+
+    def extract_text_from_page(self, page_num: int) -> str:
+        """
+        استخراج النص من صفحة معينة
+
+        Args:
+            page_num: رقم الصفحة (من 0)
+
+        Returns:
+            النص المستخرج
+        """
+        try:
+            with open(self.pdf_path, "rb") as file:
+                pdf_reader = PyPDF2.PdfReader(file)
+                page = pdf_reader.pages[page_num]
+                return page.extract_text()
+        except Exception as e:
+            print(f"خطأ في استخراج النص: {str(e)}")
+            return ""
+
+    def convert_specific_pages(self, page_numbers: List[int], dpi: int = 200) -> List[str]:
+        """
+        تحويل صفحات محددة فقط من PDF
+
+        Args:
+            page_numbers: قائمة أرقام الصفحات (من 1)
+            dpi: جودة الصور
+
+        Returns:
+            قائمة مسارات الصور
+        """
+        try:
+            images = convert_from_path(self.pdf_path, dpi=dpi)
+            image_paths = []
+
+            for page_num in page_numbers:
+                if 1 <= page_num <= len(images):
+                    image = images[page_num - 1]
+                    image_path = os.path.join(
+                        self.output_dir,
+                        f"page_{page_num}.png"
+                    )
+                    image.save(image_path, "PNG")
+                    image_paths.append(image_path)
+                    print(f"✓ تم حفظ الصفحة {page_num}")
+
+            return image_paths
+
+        except Exception as e:
+            print(f"خطأ: {str(e)}")
+            return []
+
+    def cleanup(self):
+        """
+        تنظيف الملفات المؤقتة
+        """
+        try:
+            import shutil
+            if os.path.exists(self.output_dir):
+                shutil.rmtree(self.output_dir)
+                print("تم تنظيف الملفات المؤقتة")
+        except Exception as e:
+            print(f"خطأ في التنظيف: {str(e)}")
+
+    def __del__(self):
+        """تنظيف تلقائي عند حذف الكائن"""
+        self.cleanup()
+
+
+if __name__ == "__main__":
+    # اختبار
+    processor = PDFProcessor("sample.pdf")
+    info = processor.get_pdf_info()
+    print(f"معلومات PDF: {info}")"""
+Image Processing Module - معالجة الصور
+"""
+
+import os
+from typing import List, Optional, Tuple
+from PIL import Image, ImageDraw, ImageFont
+import cv2
+import numpy as np
+
+
+class ImageProcessor:
+    """
+    معالج الصور - معالجة وتحسين الصور
+    """
+
+    def __init__(self, image_path: str):
+        """
+        تهيئة معالج الصور
+
+        Args:
+            image_path: مسار الصورة
+        """
+        self.image_path = image_path
+        self.original_image = Image.open(image_path)
+        self.image = self.original_image.copy()
+
+    def get_image_info(self) -> dict:
+        """
+        الحصول على معلومات الصورة
+
+        Returns:
+            dict بمعلومات الصورة
+        """
+        return {
+            "path": self.image_path,
+            "size": self.image.size,
+            "width": self.image.width,
+            "height": self.image.height,
+            "format": self.image.format,
+            "mode": self.image.mode,
+            "file_size_kb": os.path.getsize(self.image_path) / 1024
+        }
+
+    def enhance_image(self) -> "ImageProcessor":
+        """
+        تحسين جودة الصورة للقراءة بشكل أفضل
+
+        Returns:
+            self للسماح بالـ chaining
+        """
+        try:
+            from PIL import ImageEnhance
+
+            # تحسين التباين
+            enhancer = ImageEnhance.Contrast(self.image)
+            self.image = enhancer.enhance(1.5)
+
+            # تحسين الحدة
+            enhancer = ImageEnhance.Sharpness(self.image)
+            self.image = enhancer.enhance(2.0)
+
+            print("✓ تم تحسين جودة الصورة")
+        except Exception as e:
+            print(f"خطأ في تحسين الصورة: {str(e)}")
+
+        return self
+
+    def add_text_annotation(
+        self,
+        text: str,
+        position: Tuple[int, int] = (10, 10),
+        font_size: int = 20,
+        color: Tuple[int, int, int] = (0, 255, 0),
+        background_color: Tuple[int, int, int] = (255, 255, 255)
+    ) -> "ImageProcessor":
+        """
+        إضافة نص على الصورة
+
+        Args:
+            text: النص المراد إضافته
+            position: موقع النص (x, y)
+            font_size: حجم الخط
+            color: لون الخط (RGB)
+            background_color: لون الخلفية
+
+        Returns:
+            self للـ chaining
+        """
+        try:
+            draw = ImageDraw.Draw(self.image)
+
+            # محاولة استخدام خط عربي إذا كان متوفراً
+            try:
+                font = ImageFont.truetype("arial.ttf", font_size)
+            except:
+                try:
+                    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", font_size)
+                except:
+                    font = ImageFont.load_default()
+
+            # الحصول على حجم النص
+            bbox = draw.textbbox((0, 0), text, font=font)
+            text_width = bbox[2] - bbox[0]
+            text_height = bbox[3] - bbox[1]
+
+            # رسم خلفية للنص
+            padding = 5
+            bg_coords = [
+                position[0] - padding,
+                position[1] - padding,
+                position[0] + text_width + padding,
+                position[1] + text_height + padding
+            ]
+            draw.rectangle(bg_coords, fill=background_color, outline=color)
+
+            # كتابة النص
+            draw.text(position, text, fill=color, font=font)
+            print(f"✓ تمت إضافة التعليق: {text[:30]}...")
+
+        except Exception as e:
+            print(f"خطأ في إضافة النص: {str(e)}")
+
+        return self
+
+    def add_checkmark(
+        self,
+        position: Tuple[int, int],
+        size: int = 50,
+        color: Tuple[int, int, int] = (0, 255, 0),
+        thickness: int = 3
+    ) -> "ImageProcessor":
+        """
+        إضافة علامة صح (✓) على الصورة
+
+        Args:
+            position: موقع العلامة
+            size: حجم العلامة
+            color: لون العلامة
+            thickness: سمك الخط
+
+        Returns:
+            self للـ chaining
+        """
+        draw = ImageDraw.Draw(self.image)
+        x, y = position
+
+        # رسم علامة صح
+        points = [
+            (x - size // 3, y),
+            (x, y + size // 3),
+            (x + size // 2, y - size // 3)
+        ]
+
+        for i in range(len(points) - 1):
+            draw.line([points[i], points[i + 1]], fill=color, width=thickness)
+
+        print(f"✓ تمت إضافة علامة صح في الموقع {position}")
+        return self
+
+    def add_x_mark(
+        self,
+        position: Tuple[int, int],
+        size: int = 50,
+        color: Tuple[int, int, int] = (255, 0, 0),
+        thickness: int = 3
+    ) -> "ImageProcessor":
+        """
+        إضافة علامة خطأ (✗) على الصورة
+
+        Args:
+            position: موقع العلامة
+            size: حجم العلامة
+            color: لون العلامة
+            thickness: سمك الخط
+
+        Returns:
+            self للـ chaining
+        """
+        draw = ImageDraw.Draw(self.image)
+        x, y = position
+
+        # رسم علامة X
+        draw.line(
+            [(x - size // 2, y - size // 2), (x + size // 2, y + size // 2)],
+            fill=color,
+            width=thickness
+        )
+        draw.line(
+            [(x - size // 2, y + size // 2), (x + size // 2, y - size // 2)],
+            fill=color,
+            width=thickness
+        )
+
+        print(f"✓ تمت إضافة علامة خطأ في الموقع {position}")
+        return self
+
+    def draw_rectangle(
+        self,
+        bbox: Tuple[int, int, int, int],
+        color: Tuple[int, int, int] = (255, 0, 0),
+        thickness: int = 2
+    ) -> "ImageProcessor":
+        """
+        رسم مستطيل على الصورة
+
+        Args:
+            bbox: إحداثيات المستطيل (x1, y1, x2, y2)
+            color: لون المستطيل
+            thickness: سمك الخط
+
+        Returns:
+            self للـ chaining
+        """
+        draw = ImageDraw.Draw(self.image)
+        draw.rectangle(bbox, outline=color, width=thickness)
+        print(f"✓ تم رسم مستطيل")
+        return self
+
+    def save_image(self, output_path: str, quality: int = 95) -> str:
+        """
+        حفظ الصورة المعدلة
+
+        Args:
+            output_path: مسار الحفظ
+            quality: جودة الصورة (1-100)
+
+        Returns:
+            مسار الملف المحفوظ
+        """
+        try:
+            # إنشاء المجلد إذا لم يكن موجوداً
+            output_dir = os.path.dirname(output_path)
+            if output_dir and not os.path.exists(output_dir):
+                os.makedirs(output_dir)
+
+            self.image.save(output_path, "PNG", quality=quality)
+            print(f"✓ تم حفظ الصورة: {output_path}")
+            return output_path
+
+        except Exception as e:
+            print(f"خطأ في حفظ الصورة: {str(e)}")
+            return ""
+
+    def reset_to_original(self) -> "ImageProcessor":
+        """
+        إعادة تعيين الصورة إلى الأصلية
+
+        Returns:
+            self للـ chaining
+        """
+        self.image = self.original_image.copy()
+        print("✓ تمت إعادة تعيين الصورة")
+        return self
+
+    def rotate_image(self, angle: int) -> "ImageProcessor":
+        """
+        تدوير الصورة
+
+        Args:
+            angle: زاوية الدوران (درجات)
+
+        Returns:
+            self للـ chaining
+        """
+        self.image = self.image.rotate(angle, expand=True)
+        print(f"✓ تم تدوير الصورة بمقدار {angle} درجة")
+        return self
+
+    def resize_image(self, width: Optional[int] = None, height: Optional[int] = None) -> "ImageProcessor":
+        """
+        تغيير حجم الصورة
+
+        Args:
+            width: العرض الجديد (None للحفاظ على النسبة)
+            height: الارتفاع الجديد (None للحفاظ على النسبة)
+
+        Returns:
+            self للـ chaining
+        """
+        if width and height:
+            self.image = self.image.resize((width, height), Image.Resampling.LANCZOS)
+        elif width:
+            ratio = width / self.image.width
+            height = int(self.image.height * ratio)
+            self.image = self.image.resize((width, height), Image.Resampling.LANCZOS)
+        elif height:
+            ratio = height / self.image.height
+            width = int(self.image.width * ratio)
+            self.image = self.image.resize((width, height), Image.Resampling.LANCZOS)
+
+        print(f"✓ تم تغيير حجم الصورة إلى {self.image.width}x{self.image.height}")
+        return self
+
+
+if __name__ == "__main__":
+    # اختبار
+    processor = ImageProcessor("sample.jpg")
+    print(processor.get_image_info())"""
+Annotation Engine - محرك التعليقات والإجابات
+"""
+
+import os
+from typing import Dict, List, Optional
+from image_processor import ImageProcessor
+from PIL import Image, ImageDraw, ImageFont
+
+
+class AnnotationEngine:
+    """
+    محرك التعليقات - إضافة الإجابات والتصحيحات على الملفات
+    """
+
+    def __init__(self):
+        """تهيئة محرك التعليقات"""
+        self.annotations = []
+
+    def create_annotated_image(
+        self,
+        image_path: str,
+        solutions: Dict,
+        output_path: str = None
+    ) -> str:
+        """
+        إنشاء صورة معلقة بالإجابات
+
+        Args:
+            image_path: مسار الصورة الأصلية
+            solutions: قاموس الحلول من AI
+            output_path: مسار الحفظ (اختياري)
+
+        Returns:
+            مسار الصورة المعدلة
+        """
+        processor = ImageProcessor(image_path)
+
+        if not output_path:
+            base, ext = os.path.splitext(image_path)
+            output_path = f"{base}_solved{ext}"
+
+        # إضافة الإجابات
+        y_offset = 20
+        for question in solutions.get("questions", []):
+            text = f"Q{question.get('number')}: {question.get('answer')}"
+            processor.add_text_annotation(
+                text=text,
+                position=(20, y_offset),
+                font_size=14,
+                color=(0, 128, 0),
+                background_color=(240, 255, 240)
+            )
+            y_offset += 40
+
+        # حفظ الصورة
+        return processor.save_image(output_path)
+
+    def add_answer_overlay(
+        self,
+        image_path: str,
+        answers: List[Dict],
+        output_path: str = None
+    ) -> str:
+        """
+        إضافة طبقة شفافة بالإجابات على الصورة
+
+        Args:
+            image_path: مسار الصورة
+            answers: قائمة الإجابات
+            output_path: مسار الحفظ
+
+        Returns:
+            مسار الصورة المعدلة
+        """
+        img = Image.open(image_path)
+        draw = ImageDraw.Draw(img)
+
+        if not output_path:
+            base, ext = os.path.splitext(image_path)
+            output_path = f"{base}_annotated{ext}"
+
+        y = 30
+        for answer in answers:
+            text = f"✓ {answer.get('text', 'No answer')}"
+            try:
+                font = ImageFont.truetype("arial.ttf", 16)
+            except:
+                font = ImageFont.load_default()
+
+            draw.text((30, y), text, fill=(0, 200, 0), font=font)
+            y += 30
+
+        img.save(output_path)
+        print(f"✓ تم حفظ الصورة المعلقة: {output_path}")
+        return output_path
+
+    def create_answer_sheet(
+        self,
+        solutions: Dict,
+        output_path: str = "answer_sheet.png",
+        width: int = 800,
+        height: int = 1200
+    ) -> str:
+        """
+        إنشاء ورقة إجابات منفصلة
+
+        Args:
+            solutions: الحلول من AI
+            output_path: مسار الحفظ
+            width: عرض الصورة
+            height: ارتفاع الصورة
+
+        Returns:
+            مسار الملف المحفوظ
+        """
+        # إنشاء صورة بيضاء
+        img = Image.new("RGB", (width, height), color=(255, 255, 255))
+        draw = ImageDraw.Draw(img)
+
+        try:
+            title_font = ImageFont.truetype("arial.ttf", 24)
+            text_font = ImageFont.truetype("arial.ttf", 14)
+        except:
+            title_font = ImageFont.load_default()
+            text_font = ImageFont.load_default()
+
+        # كتابة العنوان
+        draw.text((50, 30), "إجابات الأسئلة", fill=(0, 0, 0), font=title_font)
+
+        y = 100
+        for question in solutions.get("questions", []):
+            # رقم السؤال
+            question_text = f"السؤال {question.get('number')}: {question.get('text', '')[:60]}"
+            draw.text((50, y), question_text, fill=(0, 0, 139), font=text_font)
+            y += 30
+
+            # الإجابة
+            answer_text = f"الإجابة: {question.get('answer', 'N/A')}"
+            draw.text((70, y), answer_text, fill=(0, 128, 0), font=text_font)
+            y += 30
+
+            # الشرح (إن وجد)
+            if question.get('explanation'):
+                explanation = f"الشرح: {question.get('explanation', '')[:80]}"
+                draw.text((70, y), explanation, fill=(100, 100, 100), font=text_font)
+                y += 40
+
+        output_dir = os.path.dirname(output_path)
+        if output_dir and not os.path.exists(output_dir):
+            os.makedirs(output_dir)
+
+        img.save(output_path)
+        print(f"✓ تم إنشاء ورقة الإجابات: {output_path}")
+        return output_path
+
+    def mark_correct_answer(
+        self,
+        image_path: str,
+        position: tuple,
+        output_path: str = None
+    ) -> str:
+        """
+        وضع علامة صح على إجابة صحيحة
+
+        Args:
+            image_path: مسار الصورة
+            position: موقع العلامة (x, y)
+            output_path: مسار الحفظ
+
+        Returns:
+            مسار الملف المحفوظ
+        """
+        processor = ImageProcessor(image_path)
+        processor.add_checkmark(position, size=40, color=(0, 200, 0))
+
+        if not output_path:
+            base, ext = os.path.splitext(image_path)
+            output_path = f"{base}_marked{ext}"
+
+        return processor.save_image(output_path)
+
+    def mark_wrong_answer(
+        self,
+        image_path: str,
+        position: tuple,
+        output_path: str = None
+    ) -> str:
+        """
+        وضع علامة خطأ على إجابة خاطئة
+
+        Args:
+            image_path: مسار الصورة
+            position: موقع العلامة
+            output_path: مسار الحفظ
+
+        Returns:
+            مسار الملف المحفوظ
+        """
+        processor = ImageProcessor(image_path)
+        processor.add_x_mark(position, size=40, color=(255, 0, 0))
+
+        if not output_path:
+            base, ext = os.path.splitext(image_path)
+            output_path = f"{base}_marked{ext}"
+
+        return processor.save_image(output_path)
+
+    def highlight_answer(
+        self,
+        image_path: str,
+        bbox: tuple,
+        output_path: str = None,
+        color: tuple = (0, 255, 0)
+    ) -> str:
+        """
+        تمييز إجابة محددة برسم مستطيل حولها
+
+        Args:
+            image_path: مسار الصورة
+            bbox: إحداثيات المستطيل (x1, y1, x2, y2)
+            output_path: مسار الحفظ
+            color: لون المستطيل
+
+        Returns:
+            مسار الملف المحفوظ
+        """
+        processor = ImageProcessor(image_path)
+        processor.draw_rectangle(bbox, color=color, thickness=3)
+
+        if not output_path:
+            base, ext = os.path.splitext(image_path)
+            output_path = f"{base}_highlighted{ext}"
+
+        return processor.save_image(output_path)
+
+
+if __name__ == "__main__":
+    # اختبار
+    engine = AnnotationEngine()
+    print("Annotation Engine initialized successfully!")#!/usr/bin/env python3
+"""
+AI-Powered PDF & Image Solver
+تطبيق ذكي لحل الأسئلة في ملفات PDF والصور
+"""
+
+import os
+import sys
+import json
+import click
+from pathlib import Path
+
+from ai_solver import AISolver
+from pdf_processor import PDFProcessor
+from image_processor import ImageProcessor
+from annotation_engine import AnnotationEngine
+
+
+class Solver:
+    """
+    الفئة الرئيسية لتطبيق الحل
+    """
+
+    def __init__(self):
+        """تهيئة التطبيق"""
+        self.ai_solver = AISolver()
+        self.annotation_engine = AnnotationEngine()
+        self.output_dir = "solved_files"
+
+        if not os.path.exists(self.output_dir):
+            os.makedirs(self.output_dir)
+
+    def solve_image(self, image_path: str, language: str = "ar") -> dict:
+        """
+        حل صورة تحتوي على أسئلة
+
+        Args:
+            image_path: مسار الصورة
+            language: لغة الإجابة
+
+        Returns:
+            الحلول
+        """
+        print(f"\n{'='*50}")
+        print(f"🖼️  معالجة الصورة: {image_path}")
+        print(f"{'='*50}")
+
+        # التحقق من وجود الملف
+        if not os.path.exists(image_path):
+            print(f"❌ خطأ: الملف غير موجود - {image_path}")
+            return {"status": "error", "message": "File not found"}
+
+        # حل الأسئلة
+        print("🤖 جاري حل الأسئلة...")
+        solutions = self.ai_solver.solve_image(image_path, language)
+
+        # طباعة النتائج
+        self._print_solutions(solutions)
+
+        # إنشاء صورة معلقة
+        if solutions.get("status") == "success":
+            output_path = os.path.join(
+                self.output_dir,
+                f"solved_{Path(image_path).stem}.png"
+            )
+            self.annotation_engine.create_annotated_image(
+                image_path,
+                solutions,
+                output_path
+            )
+
+            # إنشاء ورقة إجابات
+            sheet_path = os.path.join(
+                self.output_dir,
+                f"answer_sheet_{Path(image_path).stem}.png"
+            )
+            self.annotation_engine.create_answer_sheet(solutions, sheet_path)
+
+            # حفظ النتائج بصيغة JSON
+            json_path = os.path.join(
+                self.output_dir,
+                f"solutions_{Path(image_path).stem}.json"
+            )
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump(solutions, f, ensure_ascii=False, indent=2)
+
+            print(f"\n✅ تم حفظ النتائج:")
+            print(f"   📄 الصورة المعلقة: {output_path}")
+            print(f"   📋 ورقة الإجابات: {sheet_path}")
+            print(f"   📊 البيانات JSON: {json_path}")
+
+        return solutions
+
+    def solve_pdf(self, pdf_path: str, language: str = "ar", pages: list = None) -> dict:
+        """
+        حل ملف PDF
+
+        Args:
+            pdf_path: مسار ملف PDF
+            language: لغة الإجابة
+            pages: قائمة أرقام الصفحات (None لجميع الصفحات)
+
+        Returns:
+            الحلول
+        """
+        print(f"\n{'='*50}")
+        print(f"📄 معالجة ملف PDF: {pdf_path}")
+        print(f"{'='*50}")
+
+        # التحقق من وجود الملف
+        if not os.path.exists(pdf_path):
+            print(f"❌ خطأ: الملف غير موجود - {pdf_path}")
+            return {"status": "error", "message": "File not found"}
+
+        # معالجة PDF
+        processor = PDFProcessor(pdf_path)
+
+        # الحصول على معلومات PDF
+        info = processor.get_pdf_info()
+        print(f"📊 معلومات PDF:")
+        print(f"   عدد الصفحات: {info.get('total_pages')}")
+        print(f"   حجم الملف: {info.get('file_size'):.2f} KB")
+
+        # تحويل الصفحات إلى صور
+        if pages:
+            image_paths = processor.convert_specific_pages(pages)
+        else:
+            image_paths = processor.convert_pdf_to_images()
+
+        # حل كل صفحة
+        all_solutions = {
+            "file": pdf_path,
+            "total_pages": len(image_paths),
+            "pages": []
+        }
+
+        for idx, image_path in enumerate(image_paths, 1):
+            print(f"\n🤖 جاري حل الصفحة {idx}...")
+            solutions = self.ai_solver.solve_image(image_path, language)
+            solutions["page"] = idx
+            all_solutions["pages"].append(solutions)
+
+            # طباعة النتائج
+            self._print_solutions(solutions)
+
+            # إنشاء صورة معلقة
+            output_path = os.path.join(
+                self.output_dir,
+                f"{Path(pdf_path).stem}_page_{idx}_solved.png"
+            )
+            self.annotation_engine.create_annotated_image(
+                image_path,
+                solutions,
+                output_path
+            )
+
+        # حفظ النتائج الكاملة
+        json_path = os.path.join(
+            self.output_dir,
+            f"solutions_{Path(pdf_path).stem}.json"
+        )
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(all_solutions, f, ensure_ascii=False, indent=2)
+
+        print(f"\n✅ تم حفظ جميع النتائج في: {self.output_dir}")
+
+        # تنظيف الملفات المؤقتة
+        processor.cleanup()
+
+        return all_solutions
+
+    def _print_solutions(self, solutions: dict):
+        """
+        طباعة الحلول بشكل منسق
+
+        Args:
+            solutions: قاموس الحلول
+        """
+        if solutions.get("status") == "error":
+            print(f"❌ خطأ: {solutions.get('message')}")
+            return
+
+        print("\n📝 النتائج:")
+        print("-" * 50)
+
+        for question in solutions.get("questions", []):
+            print(f"\n❓ السؤال {question.get('number')}:")
+            print(f"   النص: {question.get('text', 'N/A')}")
+            print(f"   النوع: {question.get('type', 'N/A')}")
+            print(f"   ✅ الإجابة: {question.get('answer', 'N/A')}")
+
+            if question.get('explanation'):
+                print(f"   📚 الشرح: {question.get('explanation')}")
+
+            if question.get('steps'):
+                print(f"   📍 الخطوات:")
+                for step in question.get('steps'):
+                    print(f"      • {step}")
+
+        print(f"\n{solutions.get('summary', '')}")
+        print("-" * 50)
+
+
+@click.group()
+def cli():
+    """
+    🤖 AI-Powered PDF & Image Solver
+    تطبيق لحل الأسئلة في ملفات PDF والصور
+    """
+    pass
+
+
+@cli.command()
+@click.argument('image_path', type=click.Path(exists=True))
+@click.option(
+    '--language',
+    '-l',
+    type=click.Choice(['ar', 'en']),
+    default='ar',
+    help='لغة الإجابة'
+)
+def image(image_path, language):
+    """
+    حل صورة تحتوي على أسئلة
+
+    مثال:
+    python main.py image photo.jpg
+    python main.py image photo.jpg --language en
+    """
+    solver = Solver()
+    solver.solve_image(image_path, language)
+
+
+@cli.command()
+@click.argument('pdf_path', type=click.Path(exists=True))
+@click.option(
+    '--language',
+    '-l',
+    type=click.Choice(['ar', 'en']),
+    default='ar',
+    help='لغة الإجابة'
+)
+@click.option(
+    '--pages',
+    '-p',
+    type=str,
+    help='أرقام الصفحات المراد معالجتها (مثال: 1,2,3 أو 1-5)'
+)
+def pdf(pdf_path, language, pages):
+    """
+    حل ملف PDF
+
+    مثال:
+    python main.py pdf document.pdf
+    python main.py pdf document.pdf --pages 1,2,3
+    python main.py pdf document.pdf --language en
+    """
+    # معالجة أرقام الصفحات
+    page_list = None
+    if pages:
+        if '-' in pages:
+            start, end = pages.split('-')
+            page_list = list(range(int(start), int(end) + 1))
+        else:
+            page_list = [int(p.strip()) for p in pages.split(',')]
+
+    solver = Solver()
+    solver.solve_pdf(pdf_path, language, page_list)
+
+
+@cli.command()
+def version():
+    """
+    عرض رقم الإصدار
+    """
+    print("🤖 AI-Powered PDF & Image Solver v1.0.0")
+
+
+if __name__ == "__main__":
+    cli()
